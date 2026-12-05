@@ -2,6 +2,7 @@ package com.virtualcamlive.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -27,6 +28,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     private lateinit var cameraPreview: PreviewView
@@ -57,6 +59,19 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = BG
         buildInterface()
         ensureCameraPermission()
+        window.decorView.post { showPreviousCrashReport() }
+    }
+
+    private fun showPreviousCrashReport() {
+        val reportFile = File(filesDir, "last_crash.txt")
+        if (!reportFile.exists()) return
+        val report = try { reportFile.readText() } catch (_: Exception) { "Crash report could not be read." }
+        AlertDialog.Builder(this)
+            .setTitle("Previous startup crash captured")
+            .setMessage(report.take(5000))
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Clear report") { _, _ -> reportFile.delete() }
+            .show()
     }
 
     private fun buildInterface() {
@@ -89,7 +104,7 @@ class MainActivity : ComponentActivity() {
         brand.addView(label("LIVE ASSISTANT", 10f, MUTED, true))
         top.addView(brand)
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(label("BETA  0.2", 10f, MUTED, true).apply {
+        top.addView(label("DIAGNOSTIC  0.2.1", 10f, MUTED, true).apply {
             background = rounded(PANEL, 30)
             setPadding(dp(12), dp(8), dp(12), dp(8))
         })
@@ -102,21 +117,19 @@ class MainActivity : ComponentActivity() {
         })
 
         val cameraCard = panel()
-        cameraCard.addView(sectionHeader("CAMERA TEST", "●  LIVE"))
+        cameraCard.addView(sectionHeader("CAMERA TEST", "READY"))
         cameraPreview = PreviewView(this).apply {
             setBackgroundColor(Color.BLACK)
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
         cameraCard.addView(cameraPreview, matchParams(dp(210), dp(12)))
-        cameraButton = actionButton("↻  SWITCH CAMERA", false) { switchCamera() }
+        cameraButton = actionButton("START CAMERA", false) { ensureCameraPermission() }
         cameraCard.addView(cameraButton, matchParams(dp(48), dp(10)))
         root.addView(cameraCard, matchParams(null, dp(12)))
 
         val videoCard = panel()
         videoCard.addView(sectionHeader("VIDEO PREVIEW", "LOCAL FILE"))
-        videoView = TextureView(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        videoView = TextureView(this).apply { setBackgroundColor(Color.BLACK) }
         videoCard.addView(videoView, matchParams(dp(220), dp(12)))
         selectedName = label("No video selected", 13f, WHITE, true).apply {
             setPadding(dp(2), dp(10), dp(2), dp(2))
@@ -127,29 +140,6 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(2), dp(6), dp(2), 0)
         }
         videoCard.addView(statusText)
-        videoPlayer = ExoPlayer.Builder(this).build().also { player ->
-            player.setVideoTextureView(videoView)
-            player.repeatMode = Player.REPEAT_MODE_ONE
-            player.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    when (playbackState) {
-                        Player.STATE_READY -> {
-                            statusText.text = if (player.isPlaying) "VIDEO READY  ·  PLAYING PREVIEW" else "VIDEO READY"
-                            playButton.text = if (player.isPlaying) "Ⅱ  PAUSE" else "▶  PLAY"
-                        }
-                        Player.STATE_ENDED -> {
-                            statusText.text = "PLAYBACK FINISHED"
-                            playButton.text = "▶  PLAY AGAIN"
-                        }
-                        Player.STATE_BUFFERING -> statusText.text = "LOADING VIDEO…"
-                    }
-                }
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    statusText.text = "VIDEO COULD NOT BE DISPLAYED"
-                    Toast.makeText(this@MainActivity, "Unable to display this video. Try another MP4 file.", Toast.LENGTH_LONG).show()
-                }
-            })
-        }
 
         root.addView(videoCard, matchParams(null, dp(12)))
         root.addView(actionButton("＋   Choose video from phone", true) { chooseVideo() }, matchParams(dp(54), dp(12)))
@@ -162,7 +152,7 @@ class MainActivity : ComponentActivity() {
             playButton.text = "▶  PLAY"
         }, weightParams())
         root.addView(controls, matchParams(dp(48), dp(8)))
-        root.addView(actionButton(if (looping) "↻  LOOP ON" else "↻  LOOP OFF", false) {
+        root.addView(actionButton("↻  LOOP ON", false) {
             looping = !looping
             videoPlayer?.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             (it as Button).text = if (looping) "↻  LOOP ON" else "↻  LOOP OFF"
@@ -172,11 +162,11 @@ class MainActivity : ComponentActivity() {
         note.setBackgroundColor(0xFF17231F.toInt())
         note.addView(label("WHATSAPP STATUS", 11f, ACCENT, true))
         note.addView(label(
-            "Camera test and video preview work inside this app. Sending either feed into a WhatsApp call is not enabled yet; Android does not provide ordinary apps with a universal virtual-camera switch.",
+            "Camera test and video preview work inside this app. Sending either feed into a WhatsApp call is not enabled yet.",
             12f, WHITE, false
         ).apply { setPadding(0, dp(7), 0, 0) })
         root.addView(note, matchParams(null, dp(12)))
-        root.addView(label("Keep this app open while testing.", 10f, MUTED, false).apply {
+        root.addView(label("Diagnostic build: startup errors are recorded for troubleshooting.", 10f, MUTED, false).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(6))
         })
@@ -213,26 +203,16 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             try {
                 val provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(cameraPreview.surfaceProvider)
-                }
+                val preview = Preview.Builder().build().also { it.setSurfaceProvider(cameraPreview.surfaceProvider) }
                 val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 provider.unbindAll()
                 provider.bindToLifecycle(this, selector, preview)
                 cameraButton.text = "↻  SWITCH CAMERA"
+                cameraButton.setOnClickListener { useFrontCamera = !useFrontCamera; startCamera() }
             } catch (e: Exception) {
                 Toast.makeText(this, "Camera unavailable: ${e.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show()
             }
         }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun switchCamera() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            ensureCameraPermission()
-            return
-        }
-        useFrontCamera = !useFrontCamera
-        startCamera()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -240,6 +220,33 @@ class MainActivity : ComponentActivity() {
         if (requestCode == CAMERA_REQUEST) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startCamera()
             else Toast.makeText(this, "Camera permission is needed for the camera test.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun ensurePlayer() {
+        if (videoPlayer != null) return
+        videoPlayer = ExoPlayer.Builder(this).build().also { player ->
+            player.setVideoTextureView(videoView)
+            player.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            statusText.text = if (player.isPlaying) "VIDEO READY  ·  PLAYING PREVIEW" else "VIDEO READY"
+                            playButton.text = if (player.isPlaying) "Ⅱ  PAUSE" else "▶  PLAY"
+                        }
+                        Player.STATE_ENDED -> {
+                            statusText.text = "PLAYBACK FINISHED"
+                            playButton.text = "▶  PLAY AGAIN"
+                        }
+                        Player.STATE_BUFFERING -> statusText.text = "LOADING VIDEO…"
+                    }
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    statusText.text = "VIDEO COULD NOT BE DISPLAYED"
+                    Toast.makeText(this@MainActivity, "Unable to display this video. Try another MP4 file.", Toast.LENGTH_LONG).show()
+                }
+            })
         }
     }
 
@@ -257,11 +264,10 @@ class MainActivity : ComponentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_VIDEO && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) { }
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
             selectedUri = uri
             selectedName.text = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected video"
+            ensurePlayer()
             videoPlayer?.apply {
                 stop()
                 clearMediaItems()
@@ -279,6 +285,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Choose a video first.", Toast.LENGTH_SHORT).show()
             return
         }
+        ensurePlayer()
         val player = videoPlayer ?: return
         if (player.isPlaying) {
             player.pause()
