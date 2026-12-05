@@ -1,7 +1,9 @@
 package com.virtualcamlive.assistant
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,22 +16,30 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.VideoView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import android.widget.VideoView
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
+    private lateinit var cameraPreview: PreviewView
     private lateinit var videoView: VideoView
     private lateinit var selectedName: TextView
     private lateinit var statusText: TextView
     private lateinit var playButton: Button
-    private lateinit var loopButton: Button
-
+    private lateinit var cameraButton: Button
     private var selectedUri: Uri? = null
     private var looping = true
-    private var isPrepared = false
+    private var useFrontCamera = true
+    private var cameraEnabled = false
 
     companion object {
         private const val PICK_VIDEO = 4102
+        private const val CAMERA_REQUEST = 4103
         private const val BG = 0xFF080D12.toInt()
         private const val PANEL = 0xFF111A22.toInt()
         private const val PANEL_ALT = 0xFF18242E.toInt()
@@ -43,159 +53,188 @@ class MainActivity : Activity() {
         window.statusBarColor = BG
         window.navigationBarColor = BG
         buildInterface()
+        ensureCameraPermission()
     }
 
     private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
-            setPadding(dp(18), dp(14), dp(18), dp(18))
+            setPadding(dp(16), dp(14), dp(16), dp(20))
         }
-
         val scroll = android.widget.ScrollView(this).apply {
             isFillViewport = true
             addView(root)
         }
-
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-
-        val brandIcon = TextView(this).apply {
+        top.addView(TextView(this).apply {
             text = "◉"
             textSize = 27f
             setTextColor(ACCENT)
             gravity = Gravity.CENTER
             background = rounded(PANEL_ALT, 15)
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-        }
-        top.addView(brandIcon)
-
-        val brandText = LinearLayout(this).apply {
+        })
+        val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(11), 0, 0, 0)
         }
-        brandText.addView(label("VIRTUALCAM", 12f, ACCENT, true))
-        brandText.addView(label("LIVE ASSISTANT", 10f, MUTED, true))
-        top.addView(brandText)
-        val version = label("BETA  0.1", 10f, MUTED, true).apply {
-            gravity = Gravity.CENTER
+        brand.addView(label("VIRTUALCAM", 12f, ACCENT, true))
+        brand.addView(label("LIVE ASSISTANT", 10f, MUTED, true))
+        top.addView(brand)
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(label("BETA  0.2", 10f, MUTED, true).apply {
             background = rounded(PANEL, 30)
             setPadding(dp(12), dp(8), dp(12), dp(8))
-        }
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(version)
+        })
         root.addView(top)
 
-        root.addView(label("Your camera,", 29f, WHITE, true).apply {
-            setPadding(0, dp(25), 0, 0)
-        })
-        root.addView(label("your style.", 29f, ACCENT, true))
-        root.addView(label("Prepare a video clip for your live camera session.", 13f, MUTED, false).apply {
-            setPadding(0, dp(7), 0, dp(18))
+        root.addView(label("Your camera,", 28f, WHITE, true).apply { setPadding(0, dp(22), 0, 0) })
+        root.addView(label("your style.", 28f, ACCENT, true))
+        root.addView(label("Test your real camera or preview a saved video clip.", 13f, MUTED, false).apply {
+            setPadding(0, dp(6), 0, dp(16))
         })
 
-        val previewCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(PANEL, 22)
-            setPadding(dp(12), dp(12), dp(12), dp(13))
+        val cameraCard = panel()
+        cameraCard.addView(sectionHeader("CAMERA TEST", "●  LIVE"))
+        cameraPreview = PreviewView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            scaleType = PreviewView.ScaleType.FILL_CENTER
         }
+        cameraCard.addView(cameraPreview, matchParams(dp(210), dp(12)))
+        cameraButton = actionButton("↻  SWITCH CAMERA", false) { switchCamera() }
+        cameraCard.addView(cameraButton, matchParams(dp(48), dp(10)))
+        root.addView(cameraCard, matchParams(null, dp(12)))
 
-        val previewHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        previewHeader.addView(label("LIVE PREVIEW", 11f, WHITE, true))
-        previewHeader.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val previewStatus = label("●  LOCAL", 10f, ACCENT, true).apply {
-            background = rounded(0xFF17382F.toInt(), 30)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-        }
-        previewHeader.addView(previewStatus)
-        previewCard.addView(previewHeader)
-
+        val videoCard = panel()
+        videoCard.addView(sectionHeader("VIDEO PREVIEW", "LOCAL FILE"))
         videoView = VideoView(this).apply {
             setBackgroundColor(Color.BLACK)
             setOnPreparedListener { player ->
-                isPrepared = true
                 player.isLooping = looping
-                statusText.text = "VIDEO READY  ·  Preview on this phone"
-                playButton.text = "▶  PLAY"
+                statusText.text = "VIDEO READY  ·  PLAYING PREVIEW"
+                playButton.text = "Ⅱ  PAUSE"
+                start()
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             setOnCompletionListener {
                 statusText.text = "PLAYBACK FINISHED"
                 playButton.text = "▶  PLAY AGAIN"
             }
-            setOnErrorListener { _, what, extra ->
-                isPrepared = false
-                statusText.text = "UNABLE TO PLAY THIS VIDEO"
-                Toast.makeText(this@MainActivity, "This video format could not be played.", Toast.LENGTH_LONG).show()
+            setOnErrorListener { _, _, _ ->
+                statusText.text = "VIDEO FORMAT NOT SUPPORTED"
+                Toast.makeText(this@MainActivity, "This video could not be played. Try an MP4 video.", Toast.LENGTH_LONG).show()
                 true
             }
         }
-        previewCard.addView(videoView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(205)
-        ).apply {
-            topMargin = dp(12)
-        })
-
-        selectedName = label("No video selected yet", 14f, WHITE, true).apply {
-            setPadding(dp(2), dp(13), dp(2), dp(2))
+        videoCard.addView(videoView, matchParams(dp(190), dp(12)))
+        selectedName = label("No video selected", 13f, WHITE, true).apply {
+            setPadding(dp(2), dp(10), dp(2), dp(2))
             maxLines = 2
         }
-        previewCard.addView(selectedName)
-
-        statusText = label("READY  ·  CHOOSE A VIDEO TO BEGIN", 10f, ACCENT, true).apply {
-            setPadding(dp(2), dp(7), dp(2), 0)
+        videoCard.addView(selectedName)
+        statusText = label("Choose a video to preview it here.", 10f, ACCENT, true).apply {
+            setPadding(dp(2), dp(6), dp(2), 0)
         }
-        previewCard.addView(statusText)
-        root.addView(previewCard)
+        videoCard.addView(statusText)
+        root.addView(videoCard, matchParams(null, dp(12)))
 
-        val choose = actionButton("＋   Choose a video", true) { chooseVideo() }
-        root.addView(choose, matchParams(dp(54), dp(16)))
-
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
+        root.addView(actionButton("＋   Choose video from phone", true) { chooseVideo() }, matchParams(dp(54), dp(12)))
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         playButton = actionButton("▶  PLAY", false) { playVideo() }
-        val pause = actionButton("Ⅱ  PAUSE", false) {
+        controls.addView(playButton, weightParams())
+        controls.addView(actionButton("Ⅱ  PAUSE", false) {
             if (videoView.isPlaying) {
                 videoView.pause()
                 statusText.text = "PAUSED"
                 playButton.text = "▶  RESUME"
             }
-        }
-        controls.addView(playButton, weightParams())
-        controls.addView(pause, weightParams())
-        root.addView(controls, matchParams(dp(49), dp(9)))
-
-        loopButton = actionButton("↻  LOOP ON", false) {
+        }, weightParams())
+        root.addView(controls, matchParams(dp(48), dp(8)))
+        root.addView(actionButton(if (looping) "↻  LOOP ON" else "↻  LOOP OFF", false) {
             looping = !looping
-            loopButton.text = if (looping) "↻  LOOP ON" else "↻  LOOP OFF"
-            statusText.text = if (selectedUri == null) "READY  ·  CHOOSE A VIDEO TO BEGIN" else "LOOP SETTING UPDATED"
-        }
-        root.addView(loopButton, matchParams(dp(48), dp(9)))
+            (it as Button).text = if (looping) "↻  LOOP ON" else "↻  LOOP OFF"
+            Toast.makeText(this, if (looping) "Loop enabled" else "Loop disabled", Toast.LENGTH_SHORT).show()
+        }, matchParams(dp(46), dp(8)))
 
-        val integrationCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(0xFF17231F.toInt(), 17)
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-        }
-        integrationCard.addView(label("WHATSAPP INTEGRATION", 11f, ACCENT, true))
-        integrationCard.addView(label(
-            "This version plays your selected clip in the app preview. Direct camera replacement inside WhatsApp is a separate system-level feature and is not active yet.",
+        val note = panel()
+        note.setBackgroundColor(0xFF17231F.toInt())
+        note.addView(label("WHATSAPP STATUS", 11f, ACCENT, true))
+        note.addView(label(
+            "Camera test and video preview now work inside this app. Sending either feed into a WhatsApp call is not enabled yet; Android does not provide ordinary apps with a universal virtual-camera switch.",
             12f, WHITE, false
         ).apply { setPadding(0, dp(7), 0, 0) })
-        root.addView(integrationCard, matchParams(null, dp(14)))
-
-        root.addView(label("Made for Android  •  Keep the app open during preview", 10f, MUTED, false).apply {
+        root.addView(note, matchParams(null, dp(12)))
+        root.addView(label("Keep this app open while testing.", 10f, MUTED, false).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(8))
+            setPadding(0, dp(16), 0, dp(6))
         })
-
         setContentView(scroll)
+    }
+
+    private fun panel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(PANEL, 20)
+        setPadding(dp(12), dp(12), dp(12), dp(13))
+    }
+
+    private fun sectionHeader(title: String, tag: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(label(title, 11f, WHITE, true))
+        addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+        addView(label(tag, 9f, ACCENT, true).apply {
+            background = rounded(0xFF17382F.toInt(), 25)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+        })
+    }
+
+    private fun ensureCameraPermission() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+        }
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                val provider = future.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(cameraPreview.surfaceProvider)
+                }
+                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                provider.unbindAll()
+                provider.bindToLifecycle(this, selector, preview)
+                cameraEnabled = true
+                cameraButton.text = "↻  SWITCH CAMERA"
+            } catch (e: Exception) {
+                cameraEnabled = false
+                Toast.makeText(this, "Camera unavailable: ${e.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show()
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun switchCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ensureCameraPermission()
+            return
+        }
+        useFrontCamera = !useFrontCamera
+        startCamera()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CAMERA_REQUEST) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startCamera()
+            else Toast.makeText(this, "Camera permission is needed for the camera test.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun chooseVideo() {
@@ -210,20 +249,17 @@ class MainActivity : Activity() {
     @Deprecated("Uses document picker callback for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_VIDEO && resultCode == RESULT_OK) {
+        if (requestCode == PICK_VIDEO && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-                // Some providers grant temporary read access only.
-            }
+            } catch (_: SecurityException) { }
             selectedUri = uri
             selectedName.text = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected video"
             videoView.stopPlayback()
             videoView.setVideoURI(uri)
-            isPrepared = false
-            playButton.text = "▶  PLAY"
-            statusText.text = "VIDEO SELECTED  ·  PRESS PLAY"
+            statusText.text = "LOADING VIDEO…"
+            playButton.text = "LOADING…"
         }
     }
 
@@ -232,52 +268,49 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Choose a video first.", Toast.LENGTH_SHORT).show()
             return
         }
-        videoView.start()
-        statusText.text = "PLAYING  ·  LOCAL PREVIEW"
-        playButton.text = "▶  PLAYING"
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (videoView.isPlaying) {
+            videoView.pause()
+            statusText.text = "PAUSED"
+            playButton.text = "▶  RESUME"
+        } else {
+            videoView.start()
+            statusText.text = "PLAYING VIDEO PREVIEW"
+            playButton.text = "Ⅱ  PAUSE"
+        }
     }
 
-    private fun label(textValue: String, size: Float, color: Int, bold: Boolean): TextView =
-        TextView(this).apply {
-            text = textValue
-            textSize = size
-            setTextColor(color)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-        }
+    private fun label(value: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
 
-    private fun actionButton(textValue: String, primary: Boolean, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = textValue
-            textSize = 13f
-            isAllCaps = false
-            setTextColor(if (primary) BG else WHITE)
-            background = rounded(if (primary) ACCENT else PANEL_ALT, 15)
-            minHeight = dp(45)
-            stateListAnimator = null
-            setOnClickListener { onClick() }
-        }
+    private fun actionButton(value: String, primary: Boolean, onClick: (View) -> Unit) = Button(this).apply {
+        text = value
+        textSize = 13f
+        isAllCaps = false
+        setTextColor(if (primary) BG else WHITE)
+        background = rounded(if (primary) ACCENT else PANEL_ALT, 15)
+        minHeight = dp(44)
+        stateListAnimator = null
+        setOnClickListener(onClick)
+    }
 
-    private fun rounded(color: Int, radius: Int): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-        }
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
 
-    private fun matchParams(height: Int?, top: Int = 0) =
-        LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            height ?: ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(top) }
+    private fun matchParams(height: Int?, top: Int = 0) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, height ?: ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(top) }
 
-    private fun weightParams() =
-        LinearLayout.LayoutParams(0, dp(49), 1f).apply {
-            marginStart = dp(4)
-            marginEnd = dp(4)
-        }
+    private fun weightParams() = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+        marginStart = dp(4); marginEnd = dp(4)
+    }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
