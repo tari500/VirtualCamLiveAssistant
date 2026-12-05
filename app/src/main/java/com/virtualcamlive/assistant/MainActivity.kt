@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -26,11 +27,10 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 
 class MainActivity : ComponentActivity() {
     private lateinit var cameraPreview: PreviewView
-    private lateinit var videoView: PlayerView
+    private lateinit var videoView: TextureView
     private var videoPlayer: ExoPlayer? = null
     private lateinit var selectedName: TextView
     private lateinit var statusText: TextView
@@ -39,7 +39,6 @@ class MainActivity : ComponentActivity() {
     private var selectedUri: Uri? = null
     private var looping = true
     private var useFrontCamera = true
-    private var cameraEnabled = false
 
     companion object {
         private const val PICK_VIDEO = 4102
@@ -115,14 +114,21 @@ class MainActivity : ComponentActivity() {
 
         val videoCard = panel()
         videoCard.addView(sectionHeader("VIDEO PREVIEW", "LOCAL FILE"))
-        videoView = PlayerView(this).apply {
+        videoView = TextureView(this).apply {
             setBackgroundColor(Color.BLACK)
-            useController = false
-            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setUseTextureView(true)
         }
+        videoCard.addView(videoView, matchParams(dp(220), dp(12)))
+        selectedName = label("No video selected", 13f, WHITE, true).apply {
+            setPadding(dp(2), dp(10), dp(2), dp(2))
+            maxLines = 2
+        }
+        videoCard.addView(selectedName)
+        statusText = label("Choose a video to preview it here.", 10f, ACCENT, true).apply {
+            setPadding(dp(2), dp(6), dp(2), 0)
+        }
+        videoCard.addView(statusText)
         videoPlayer = ExoPlayer.Builder(this).build().also { player ->
-            videoView.player = player
+            player.setVideoTextureView(videoView)
             player.repeatMode = Player.REPEAT_MODE_ONE
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -144,18 +150,8 @@ class MainActivity : ComponentActivity() {
                 }
             })
         }
-        videoCard.addView(videoView, matchParams(dp(190), dp(12)))
-        selectedName = label("No video selected", 13f, WHITE, true).apply {
-            setPadding(dp(2), dp(10), dp(2), dp(2))
-            maxLines = 2
-        }
-        videoCard.addView(selectedName)
-        statusText = label("Choose a video to preview it here.", 10f, ACCENT, true).apply {
-            setPadding(dp(2), dp(6), dp(2), 0)
-        }
-        videoCard.addView(statusText)
-        root.addView(videoCard, matchParams(null, dp(12)))
 
+        root.addView(videoCard, matchParams(null, dp(12)))
         root.addView(actionButton("＋   Choose video from phone", true) { chooseVideo() }, matchParams(dp(54), dp(12)))
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         playButton = actionButton("▶  PLAY", false) { playVideo() }
@@ -168,15 +164,15 @@ class MainActivity : ComponentActivity() {
         root.addView(controls, matchParams(dp(48), dp(8)))
         root.addView(actionButton(if (looping) "↻  LOOP ON" else "↻  LOOP OFF", false) {
             looping = !looping
+            videoPlayer?.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             (it as Button).text = if (looping) "↻  LOOP ON" else "↻  LOOP OFF"
-            Toast.makeText(this, if (looping) "Loop enabled" else "Loop disabled", Toast.LENGTH_SHORT).show()
         }, matchParams(dp(46), dp(8)))
 
         val note = panel()
         note.setBackgroundColor(0xFF17231F.toInt())
         note.addView(label("WHATSAPP STATUS", 11f, ACCENT, true))
         note.addView(label(
-            "Camera test and video preview now work inside this app. Sending either feed into a WhatsApp call is not enabled yet; Android does not provide ordinary apps with a universal virtual-camera switch.",
+            "Camera test and video preview work inside this app. Sending either feed into a WhatsApp call is not enabled yet; Android does not provide ordinary apps with a universal virtual-camera switch.",
             12f, WHITE, false
         ).apply { setPadding(0, dp(7), 0, 0) })
         root.addView(note, matchParams(null, dp(12)))
@@ -223,10 +219,8 @@ class MainActivity : ComponentActivity() {
                 val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 provider.unbindAll()
                 provider.bindToLifecycle(this, selector, preview)
-                cameraEnabled = true
                 cameraButton.text = "↻  SWITCH CAMERA"
             } catch (e: Exception) {
-                cameraEnabled = false
                 Toast.makeText(this, "Camera unavailable: ${e.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show()
             }
         }, ContextCompat.getMainExecutor(this))
@@ -334,7 +328,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (::videoView.isInitialized) videoView.player = null
+        videoPlayer?.clearVideoTextureView(videoView)
         videoPlayer?.release()
         videoPlayer = null
         super.onDestroy()
