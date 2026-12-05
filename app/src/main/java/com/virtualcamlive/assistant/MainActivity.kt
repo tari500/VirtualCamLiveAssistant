@@ -3,169 +3,190 @@ package com.virtualcamlive.assistant
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
+import android.view.Surface
+import android.view.TextureView
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.MediaController
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.VideoView
 
-class MainActivity : Activity() {
-    private var selectedVideo: Uri? = null
-    private lateinit var videoName: TextView
-    private lateinit var playbackStatus: TextView
-    private lateinit var videoView: VideoView
+class MainActivity : Activity(), TextureView.SurfaceTextureListener {
+    private var chosen: Uri? = null
+    private var player: MediaPlayer? = null
+    private var output: Surface? = null
+    private var ready = false
+    private var prepared = false
+    private lateinit var status: TextView
+    private lateinit var filename: TextView
+    private lateinit var play: Button
+    private val bg = Color.rgb(8,13,18)
+    private val accent = Color.rgb(66,230,181)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(8, 13, 18)
-        window.navigationBarColor = Color.rgb(8, 13, 18)
-
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.TOP
-            setPadding(dp(22), dp(28), dp(22), dp(24))
-            setBackgroundColor(Color.rgb(8, 13, 18))
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+            setBackgroundColor(bg)
         }
-
         root.addView(TextView(this).apply {
             text = "VIRTUALCAM LIVE"
             textSize = 23f
-            setTextColor(Color.rgb(66, 230, 181))
+            setTextColor(accent)
             setTypeface(typeface, Typeface.BOLD)
         })
         root.addView(TextView(this).apply {
-            text = "Video preview test 0.2.6"
+            text = "Video preview 0.2.7"
             textSize = 14f
             setTextColor(Color.LTGRAY)
-            setPadding(0, dp(8), 0, dp(16))
+            setPadding(0, dp(8), 0, dp(18))
         })
-
-        videoName = TextView(this).apply {
-            text = "No video selected"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(6), 0, dp(10))
-        }
-        root.addView(videoName)
-
-        videoView = VideoView(this).apply {
+        val frame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val texture = TextureView(this).apply {
             setBackgroundColor(Color.BLACK)
-            visibility = View.GONE
+            surfaceTextureListener = this@MainActivity
         }
-        root.addView(videoView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(220)
-        ))
-
-        playbackStatus = TextView(this).apply {
-            text = "Choose a video to preview it here."
-            textSize = 13f
-            setTextColor(Color.rgb(180, 195, 205))
-            setPadding(0, dp(10), 0, dp(14))
-        }
-        root.addView(playbackStatus)
-
-        root.addView(makeButton("CHOOSE VIDEO FROM PHONE") {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "video/*"
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            }
-            try {
-                startActivityForResult(intent, 100)
-            } catch (e: Exception) {
-                Toast.makeText(this, "Video picker unavailable on this phone.", Toast.LENGTH_LONG).show()
-            }
-        })
-
-        root.addView(makeButton("PLAY VIDEO AGAIN") {
-            if (selectedVideo != null) {
-                videoView.start()
-                playbackStatus.text = "Playing preview"
-            } else {
-                Toast.makeText(this, "Choose a video first.", Toast.LENGTH_SHORT).show()
-            }
-        })
-
+        frame.addView(texture, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addView(frame, LinearLayout.LayoutParams(-1, dp(260)))
+        filename = label("No video selected")
+        root.addView(filename)
+        status = label("Choose a video to display its picture above.")
+        root.addView(status)
+        root.addView(button("CHOOSE VIDEO FROM PHONE") { choose() })
+        play = button("PLAY VIDEO") { toggle() }
+        root.addView(play)
         root.addView(TextView(this).apply {
-            text = "This is an on-screen preview test. WhatsApp camera replacement is not included."
+            text = "Preview test only. WhatsApp camera replacement is not included."
             textSize = 12f
-            setTextColor(Color.rgb(145, 162, 178))
+            setTextColor(Color.LTGRAY)
             setPadding(0, dp(18), 0, 0)
         })
-
         setContentView(root)
-    }
-
-    private fun loadPreview(uri: Uri) {
-        selectedVideo = uri
-        videoName.text = uri.lastPathSegment ?: "Video selected"
-        videoView.visibility = View.VISIBLE
-        playbackStatus.text = "Loading video…"
-        val controller = MediaController(this)
-        controller.setAnchorView(videoView)
-        videoView.setMediaController(controller)
-        videoView.setOnPreparedListener { player ->
-            player.isLooping = false
-            playbackStatus.text = "Video ready"
-            videoView.start()
-        }
-        videoView.setOnCompletionListener {
-            playbackStatus.text = "Video finished. Tap PLAY VIDEO AGAIN to replay."
-        }
-        videoView.setOnErrorListener { _, what, extra ->
-            playbackStatus.text = "Could not play this video. Please try another MP4 video."
-            Toast.makeText(this, "Video playback error ($what/$extra).", Toast.LENGTH_LONG).show()
-            true
-        }
-        try {
-            videoView.setVideoURI(uri)
-            videoView.requestFocus()
-        } catch (e: Exception) {
-            playbackStatus.text = "Could not open this video."
-            Toast.makeText(this, "Unable to open selected video.", Toast.LENGTH_LONG).show()
+        savedInstanceState?.getString("uri")?.let {
+            chosen = Uri.parse(it)
+            filename.text = chosen?.lastPathSegment ?: "Selected video"
         }
     }
 
-    private fun makeButton(caption: String, action: () -> Unit) = Button(this).apply {
-        text = caption
-        isAllCaps = false
-        textSize = 14f
-        setTextColor(Color.rgb(8, 13, 18))
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(66, 230, 181))
-            cornerRadius = dp(14).toFloat()
-        }
-        setPadding(dp(12), dp(12), dp(12), dp(12))
+    private fun label(s: String) = TextView(this).apply {
+        text = s; textSize = 13f; setTextColor(Color.WHITE)
+        setPadding(0, dp(12), 0, dp(8))
+    }
+
+    private fun button(s: String, action: () -> Unit) = Button(this).apply {
+        text = s; isAllCaps = false; textSize = 14f; setTextColor(bg)
+        background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(14).toFloat() }
         setOnClickListener { action() }
-        val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54))
-        params.bottomMargin = dp(10)
-        layoutParams = params
+        layoutParams = LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(10) }
     }
 
-    @Deprecated("Uses platform document picker callback for compatibility")
+    private fun choose() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "video/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try { startActivityForResult(i, 100) }
+        catch (_: Exception) { Toast.makeText(this, "Video picker unavailable", Toast.LENGTH_LONG).show() }
+    }
+
+    @Deprecated("Platform picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 100 && resultCode == RESULT_OK) {
-            val uri = data?.data
-            if (uri != null) {
-                try {
-                    val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                    contentResolver.takePersistableUriPermission(uri, flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: Exception) {
-                    // Some document providers grant temporary read access only.
-                }
-                loadPreview(uri)
-            }
+            val uri = data?.data ?: return
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            chosen = uri
+            filename.text = uri.lastPathSegment ?: "Video selected"
+            load()
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun load() {
+        val uri = chosen ?: return
+        if (!ready || output == null) { status.text = "Waiting for video display…"; return }
+        release()
+        try {
+            status.text = "Preparing video…"
+            val mp = MediaPlayer()
+            player = mp
+            mp.setSurface(output)
+            mp.setOnPreparedListener {
+                prepared = true
+                it.start()
+                status.text = "Playing video preview"
+                play.text = "PAUSE VIDEO"
+            }
+            mp.setOnCompletionListener {
+                status.text = "Video finished"
+                play.text = "PLAY VIDEO"
+            }
+            mp.setOnErrorListener { _, w, e ->
+                status.text = "Video decoder error $w/$e"
+                play.text = "PLAY VIDEO"
+                true
+            }
+            mp.setDataSource(this, uri)
+            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            status.text = "Cannot load video: ${e.javaClass.simpleName}"
+        }
+    }
+
+    private fun toggle() {
+        val mp = player
+        if (mp == null) {
+            if (chosen == null) Toast.makeText(this, "Choose a video first", Toast.LENGTH_SHORT).show()
+            else load()
+            return
+        }
+        try {
+            if (!prepared) status.text = "Video is loading…"
+            else if (mp.isPlaying) { mp.pause(); play.text = "RESUME VIDEO"; status.text = "Paused" }
+            else { mp.start(); play.text = "PAUSE VIDEO"; status.text = "Playing video preview" }
+        } catch (_: Exception) { load() }
+    }
+
+    override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
+        output = Surface(t); ready = true
+        if (chosen != null) load()
+    }
+    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+    override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+        ready = false; release(); output?.release(); output = null
+        return true
+    }
+
+    private fun release() {
+        val old = player; player = null; prepared = false
+        try { old?.setOnPreparedListener(null); old?.setOnCompletionListener(null); old?.setOnErrorListener(null) } catch (_: Exception) {}
+        try { old?.stop() } catch (_: Exception) {}
+        try { old?.reset() } catch (_: Exception) {}
+        try { old?.release() } catch (_: Exception) {}
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    override fun onSaveInstanceState(out: Bundle) {
+        chosen?.let { out.putString("uri", it.toString()) }
+        super.onSaveInstanceState(out)
+    }
+    override fun onPause() {
+        try { if (player?.isPlaying == true) player?.pause() } catch (_: Exception) {}
+        super.onPause()
+    }
+    override fun onDestroy() {
+        release(); output?.release(); output = null
+        super.onDestroy()
+    }
 }
