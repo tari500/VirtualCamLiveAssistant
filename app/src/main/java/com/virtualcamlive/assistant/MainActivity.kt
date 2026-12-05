@@ -23,11 +23,15 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import android.widget.VideoView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 
 class MainActivity : ComponentActivity() {
     private lateinit var cameraPreview: PreviewView
-    private lateinit var videoView: VideoView
+    private lateinit var videoView: PlayerView
+    private var videoPlayer: ExoPlayer? = null
     private lateinit var selectedName: TextView
     private lateinit var statusText: TextView
     private lateinit var playButton: Button
@@ -111,24 +115,34 @@ class MainActivity : ComponentActivity() {
 
         val videoCard = panel()
         videoCard.addView(sectionHeader("VIDEO PREVIEW", "LOCAL FILE"))
-        videoView = VideoView(this).apply {
+        videoView = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
-            setOnPreparedListener { player ->
-                player.isLooping = looping
-                statusText.text = "VIDEO READY  ·  PLAYING PREVIEW"
-                playButton.text = "Ⅱ  PAUSE"
-                start()
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-            setOnCompletionListener {
-                statusText.text = "PLAYBACK FINISHED"
-                playButton.text = "▶  PLAY AGAIN"
-            }
-            setOnErrorListener { _, _, _ ->
-                statusText.text = "VIDEO FORMAT NOT SUPPORTED"
-                Toast.makeText(this@MainActivity, "This video could not be played. Try an MP4 video.", Toast.LENGTH_LONG).show()
-                true
-            }
+            useController = false
+            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setUseTextureView(true)
+        }
+        videoPlayer = ExoPlayer.Builder(this).build().also { player ->
+            videoView.player = player
+            player.repeatMode = Player.REPEAT_MODE_ONE
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> {
+                            statusText.text = if (player.isPlaying) "VIDEO READY  ·  PLAYING PREVIEW" else "VIDEO READY"
+                            playButton.text = if (player.isPlaying) "Ⅱ  PAUSE" else "▶  PLAY"
+                        }
+                        Player.STATE_ENDED -> {
+                            statusText.text = "PLAYBACK FINISHED"
+                            playButton.text = "▶  PLAY AGAIN"
+                        }
+                        Player.STATE_BUFFERING -> statusText.text = "LOADING VIDEO…"
+                    }
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    statusText.text = "VIDEO COULD NOT BE DISPLAYED"
+                    Toast.makeText(this@MainActivity, "Unable to display this video. Try another MP4 file.", Toast.LENGTH_LONG).show()
+                }
+            })
         }
         videoCard.addView(videoView, matchParams(dp(190), dp(12)))
         selectedName = label("No video selected", 13f, WHITE, true).apply {
@@ -146,12 +160,10 @@ class MainActivity : ComponentActivity() {
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         playButton = actionButton("▶  PLAY", false) { playVideo() }
         controls.addView(playButton, weightParams())
-        controls.addView(actionButton("Ⅱ  PAUSE", false) {
-            if (videoView.isPlaying) {
-                videoView.pause()
-                statusText.text = "PAUSED"
-                playButton.text = "▶  RESUME"
-            }
+        controls.addView(actionButton("■  STOP", false) {
+            videoPlayer?.stop()
+            statusText.text = "STOPPED"
+            playButton.text = "▶  PLAY"
         }, weightParams())
         root.addView(controls, matchParams(dp(48), dp(8)))
         root.addView(actionButton(if (looping) "↻  LOOP ON" else "↻  LOOP OFF", false) {
@@ -256,8 +268,13 @@ class MainActivity : ComponentActivity() {
             } catch (_: SecurityException) { }
             selectedUri = uri
             selectedName.text = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected video"
-            videoView.stopPlayback()
-            videoView.setVideoURI(uri)
+            videoPlayer?.apply {
+                stop()
+                clearMediaItems()
+                setMediaItem(MediaItem.fromUri(uri))
+                prepare()
+                playWhenReady = true
+            }
             statusText.text = "LOADING VIDEO…"
             playButton.text = "LOADING…"
         }
@@ -268,14 +285,17 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Choose a video first.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (videoView.isPlaying) {
-            videoView.pause()
+        val player = videoPlayer ?: return
+        if (player.isPlaying) {
+            player.pause()
             statusText.text = "PAUSED"
             playButton.text = "▶  RESUME"
         } else {
-            videoView.start()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
             statusText.text = "PLAYING VIDEO PREVIEW"
             playButton.text = "Ⅱ  PAUSE"
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -314,7 +334,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (::videoView.isInitialized) videoView.stopPlayback()
+        if (::videoView.isInitialized) videoView.player = null
+        videoPlayer?.release()
+        videoPlayer = null
         super.onDestroy()
     }
 }
