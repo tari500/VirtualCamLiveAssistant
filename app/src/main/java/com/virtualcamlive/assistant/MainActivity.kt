@@ -172,7 +172,7 @@ class MainActivity : Activity() {
             setTextColor(if (primary) bg else white)
             background = rounded(if (primary) accent else panel, 14)
             stateListAnimator = null
-            setOnClickListener(action)
+            setOnClickListener { view -> action(view) }
             val p = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(54)
             ).apply { topMargin = dp(10) }
