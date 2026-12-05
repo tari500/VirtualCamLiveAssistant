@@ -58,7 +58,6 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = BG
         window.navigationBarColor = BG
         buildInterface()
-        ensureCameraPermission()
         window.decorView.post { showPreviousCrashReport() }
     }
 
